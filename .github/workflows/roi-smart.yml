@@ -1,0 +1,101 @@
+name: Build Roi Smart TV
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-webos:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare local.properties
+        run: |
+          if [ -n "${{ secrets.NUVIO_LOCAL_PROPERTIES }}" ]; then
+            printf '%s\n' "${{ secrets.NUVIO_LOCAL_PROPERTIES }}" > local.properties
+          else
+            cp local.example.properties local.properties
+          fi
+
+      - name: Build webOS IPK (1920x1080)
+        run: |
+          npm run package:webos
+          mv space.nuvio.webos_*_all.ipk Roi-webOS-1920x1080.ipk
+
+      - name: Build webOS IPK (1280x720)
+        run: |
+          node ./scripts/package-webos.mjs --resolution=1280x720
+          mv space.nuvio.webos_*_1280x720_all.ipk Roi-webOS-1280x720.ipk
+
+      - name: Upload webOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: roi-webos-ipks
+          path: |
+            Roi-webOS-1920x1080.ipk
+            Roi-webOS-1280x720.ipk
+
+      - name: Publish to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="roi-smart-latest"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Roi Smart TV" --notes "Unmodified NuvioTVSmart build for webOS"
+          gh release upload "$TAG" Roi-webOS-1920x1080.ipk Roi-webOS-1280x720.ipk --clobber
+
+  build-tizen:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare local.properties
+        run: |
+          if [ -n "${{ secrets.NUVIO_LOCAL_PROPERTIES }}" ]; then
+            printf '%s\n' "${{ secrets.NUVIO_LOCAL_PROPERTIES }}" > local.properties
+          else
+            cp local.example.properties local.properties
+          fi
+
+      - name: Build Tizen WGT
+        env:
+          TIZEN_INCLUDE_ENGINEFS_SERVICE: "1"
+        run: |
+          npm run package:tizen
+          mv NuvioTV001_*.wgt Roi-Tizen.wgt
+
+      - name: Upload Tizen artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: roi-tizen-wgt
+          path: Roi-Tizen.wgt
+
+      - name: Publish Tizen to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="roi-smart-latest"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Roi Smart TV" --notes "Unmodified NuvioTVSmart build for webOS and Tizen"
+          gh release upload "$TAG" Roi-Tizen.wgt --clobber
