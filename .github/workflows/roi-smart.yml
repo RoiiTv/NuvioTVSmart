@@ -22,13 +22,71 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Prepare local.properties
+      - name: Apply Roi Step 1 patches
+        env:
+          TMDB_API_KEY_SECRET: ${{ secrets.TMDB_API_KEY }}
+          NUVIO_LOCAL_PROPERTIES: ${{ secrets.NUVIO_LOCAL_PROPERTIES }}
         run: |
-          if [ -n "${{ secrets.NUVIO_LOCAL_PROPERTIES }}" ]; then
-            printf '%s\n' "${{ secrets.NUVIO_LOCAL_PROPERTIES }}" > local.properties
+          if [ -n "${NUVIO_LOCAL_PROPERTIES}" ]; then
+            printf '%s\n' "${NUVIO_LOCAL_PROPERTIES}" > local.properties
           else
             cp local.example.properties local.properties
+            {
+              echo "NUVIO_SUPABASE_URL=https://sxkxcxaxlotkuqysndll.supabase.co"
+              echo "NUVIO_SUPABASE_ANON_KEY=sb_publishable_HoYD4ILZo5Ut_ofHCgGe3A_0Jejngfd"
+              if [ -n "${TMDB_API_KEY_SECRET}" ]; then
+                echo "TMDB_API_KEY=${TMDB_API_KEY_SECRET}"
+              fi
+            } >> local.properties
           fi
+
+          python3 - << 'PY'
+          import pathlib, json
+
+          def replace_once(path, old, new):
+              p = pathlib.Path(path)
+              txt = p.read_text(encoding="utf-8")
+              assert old in txt, f"Pattern not found in {path}: {old}"
+              p.write_text(txt.replace(old, new, 1), encoding="utf-8")
+
+          # 1) Switch from Nuvio QR login to Roi Supabase email/password login
+          replace_once(
+              "js/data/local/serverConfigurationStore.js",
+              "capabilities: { emailPasswordAuth: false, tvLogin: true, watchParty: true },",
+              "capabilities: { emailPasswordAuth: true, tvLogin: false, watchParty: true },"
+          )
+
+          # 2) Normalize bare username to @roi.local (matches Android TV)
+          replace_once(
+              "js/core/auth/authManager.js",
+              "async signInWithEmail(email, password) {\n",
+              "async signInWithEmail(email, password) {\n    const __rawUser = String(email || \"\").trim().toLowerCase();\n    email = __rawUser.includes(\"@\") ? __rawUser : (__rawUser ? `${__rawUser}@roi.local` : \"\");\n"
+          )
+
+          # 3) Enable TMDB Arabic + Modern Home defaults (matches Android TV)
+          replace_once(
+              "js/data/local/tmdbSettingsStore.js",
+              "enabled: false,",
+              "enabled: true,"
+          )
+          replace_once(
+              "js/data/local/tmdbSettingsStore.js",
+              "modernHomeEnabled: false,",
+              "modernHomeEnabled: true,"
+          )
+          replace_once(
+              "js/data/local/tmdbSettingsStore.js",
+              'language: "en",',
+              'language: "ar",'
+          )
+
+          # 4) Set app name on TV home screen to Roi
+          appinfo_path = pathlib.Path("appinfo.json")
+          appinfo = json.loads(appinfo_path.read_text(encoding="utf-8"))
+          appinfo["title"] = "Roi"
+          appinfo_path.write_text(json.dumps(appinfo, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+          print("All Roi Step 1 patches applied cleanly.")
+          PY
 
       - name: Build webOS IPK (1920x1080)
         run: |
@@ -40,20 +98,12 @@ jobs:
           node ./scripts/package-webos.mjs --resolution=1280x720
           mv space.nuvio.webos_*_1280x720_all.ipk Roi-webOS-1280x720.ipk
 
-      - name: Upload webOS artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: roi-webos-ipks
-          path: |
-            Roi-webOS-1920x1080.ipk
-            Roi-webOS-1280x720.ipk
-
       - name: Publish to Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="roi-smart-latest"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Roi Smart TV" --notes "Unmodified NuvioTVSmart build for webOS"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Roi Smart TV" --notes "Roi Smart TV (Supabase login + @roi.local + Arabic TMDB)"
           gh release upload "$TAG" Roi-webOS-1920x1080.ipk Roi-webOS-1280x720.ipk --clobber
 
   build-tizen:
@@ -71,13 +121,47 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Prepare local.properties
+      - name: Apply Roi Step 1 patches
+        env:
+          TMDB_API_KEY_SECRET: ${{ secrets.TMDB_API_KEY }}
+          NUVIO_LOCAL_PROPERTIES: ${{ secrets.NUVIO_LOCAL_PROPERTIES }}
         run: |
-          if [ -n "${{ secrets.NUVIO_LOCAL_PROPERTIES }}" ]; then
-            printf '%s\n' "${{ secrets.NUVIO_LOCAL_PROPERTIES }}" > local.properties
+          if [ -n "${NUVIO_LOCAL_PROPERTIES}" ]; then
+            printf '%s\n' "${NUVIO_LOCAL_PROPERTIES}" > local.properties
           else
             cp local.example.properties local.properties
+            {
+              echo "NUVIO_SUPABASE_URL=https://sxkxcxaxlotkuqysndll.supabase.co"
+              echo "NUVIO_SUPABASE_ANON_KEY=sb_publishable_HoYD4ILZo5Ut_ofHCgGe3A_0Jejngfd"
+              if [ -n "${TMDB_API_KEY_SECRET}" ]; then
+                echo "TMDB_API_KEY=${TMDB_API_KEY_SECRET}"
+              fi
+            } >> local.properties
           fi
+
+          python3 - << 'PY'
+          import pathlib
+
+          def replace_once(path, old, new):
+              p = pathlib.Path(path)
+              txt = p.read_text(encoding="utf-8")
+              assert old in txt, f"Pattern not found in {path}: {old}"
+              p.write_text(txt.replace(old, new, 1), encoding="utf-8")
+
+          replace_once(
+              "js/data/local/serverConfigurationStore.js",
+              "capabilities: { emailPasswordAuth: false, tvLogin: true, watchParty: true },",
+              "capabilities: { emailPasswordAuth: true, tvLogin: false, watchParty: true },"
+          )
+          replace_once(
+              "js/core/auth/authManager.js",
+              "async signInWithEmail(email, password) {\n",
+              "async signInWithEmail(email, password) {\n    const __rawUser = String(email || \"\").trim().toLowerCase();\n    email = __rawUser.includes(\"@\") ? __rawUser : (__rawUser ? `${__rawUser}@roi.local` : \"\");\n"
+          )
+          replace_once("js/data/local/tmdbSettingsStore.js", "enabled: false,", "enabled: true,")
+          replace_once("js/data/local/tmdbSettingsStore.js", "modernHomeEnabled: false,", "modernHomeEnabled: true,")
+          replace_once("js/data/local/tmdbSettingsStore.js", 'language: "en",', 'language: "ar",')
+          PY
 
       - name: Build Tizen WGT
         env:
@@ -86,16 +170,10 @@ jobs:
           npm run package:tizen
           mv NuvioTV001_*.wgt Roi-Tizen.wgt
 
-      - name: Upload Tizen artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: roi-tizen-wgt
-          path: Roi-Tizen.wgt
-
       - name: Publish Tizen to Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="roi-smart-latest"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Roi Smart TV" --notes "Unmodified NuvioTVSmart build for webOS and Tizen"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Roi Smart TV" --notes "Roi Smart TV (Supabase login + @roi.local + Arabic TMDB)"
           gh release upload "$TAG" Roi-Tizen.wgt --clobber
